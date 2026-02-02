@@ -426,10 +426,20 @@ class Position(aave_types.BasePosition):
             **txn_args,
         )
 
-    def liquidation_price(
-        self, collateral_asset: aave_types.TokenType, debt_asset: aave_types.TokenType
-    ) -> Decimal:
-        raise NotImplementedError
+    def liquidation_price(self, asset: aave_types.TokenType) -> Decimal:
+        """
+        The price of given collateral `asset` at which the position becomes liquidatable.
+
+        NOTE: Formula assumes all other collateral assets hold their current value.
+        """
+        if not (collateral := self.supplied(asset)):
+            raise RuntimeError(f"{asset} is not collateral held by {self.account}.")
+
+        # NOTE: Current price, plus a (negative) adjustment term derived from ltv @ liqudation
+        ltv = self.liquidation_ltv
+        return self.market.get_asset_price(asset) + (
+            self.total_debt - ltv * self.total_collateral
+        ) / (ltv * collateral)
 
     def liquidate(
         self,
@@ -439,7 +449,6 @@ class Position(aave_types.BasePosition):
         receive_underlying: bool = True,
         **txn_args,
     ) -> "ReceiptAPI":
-        # NOTE: LTV is debt / collateral, and
         if not isinstance(debt_asset, TokenInstance):
             debt_asset = Token.at(self.conversion_manager.convert(debt_asset, AddressType))
 
