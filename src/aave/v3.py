@@ -7,6 +7,7 @@ from ape.types import AddressType
 from ape.utils import cached_property
 from ape.utils.misc import ZERO_ADDRESS
 from ape_tokens import Token, TokenInstance
+from pydantic import BaseModel
 
 from . import types as aave_types
 
@@ -23,6 +24,68 @@ class InterestRateMode(int, Enum):
 
     VARIABLE = 2
     """Use a variable interest rate for borrowing. Is the default."""
+
+
+class ReserveConfiguration(BaseModel):
+    decimals: int
+
+    active: bool
+    frozen: bool
+    paused: bool
+    borrowable_in_isolation: bool
+    siloed_borrowing: bool
+    borrowing_enabled: bool
+    flashloan_enabled: bool
+
+    borrow_cap: Decimal
+    """Global limit to borrowing capacity (in reference price)"""
+
+    supply_cap: Decimal
+    debt_ceiling: Decimal
+
+    ltv: Decimal
+    reserve_factor: Decimal
+
+    liquidation_protocol_fee: Decimal
+    liquidation_threshold: Decimal
+    liquidation_bonus: Decimal
+
+    @classmethod
+    def parse_raw(cls, raw: int) -> "ReserveConfiguration":
+        return ReserveConfiguration(
+            # mask: 0x000000000000000000000000000000000000000000000000000000000000FFFF
+            ltv=Decimal(raw & 0xFFFF) / 10000,
+            # mask: 0x00000000000000000000000000000000000000000000000000000000FFFF0000
+            liquidation_threshold=Decimal((raw & (0xFFFF << 16)) >> 16),
+            # mask: 0x0000000000000000000000000000000000000000000000000000FFFF00000000
+            liquidation_bonus=Decimal((raw & (0xFFFF << 32)) >> 32),
+            # mask: 0x00000000000000000000000000000000000000000000000000FF000000000000
+            decimals=(raw & (0xFF << 48)) >> 48,
+            # mask: 0x0000000000000000000000000000000000000000000000000100000000000000
+            active=bool(raw & 0x100000000000000),
+            # mask: 0x0000000000000000000000000000000000000000000000000200000000000000
+            frozen=bool(raw & 0x200000000000000),
+            # mask: 0x0000000000000000000000000000000000000000000000000400000000000000
+            borrowing_enabled=bool(raw & 0x400000000000000),
+            # mask: 0x0000000000000000000000000000000000000000000000001000000000000000
+            paused=bool(raw & 0x1000000000000000),
+            # mask: 0x0000000000000000000000000000000000000000000000002000000000000000
+            borrowable_in_isolation=bool(raw & 0x2000000000000000),
+            # mask: 0x0000000000000000000000000000000000000000000000004000000000000000
+            siloed_borrowing=bool(raw & 0x4000000000000000),
+            # mask: 0x0000000000000000000000000000000000000000000000008000000000000000
+            flashloan_enabled=bool(raw & 0x8000000000000000),
+            # mask: 0x00000000000000000000000000000000000000000000FFFF0000000000000000
+            reserve_factor=Decimal((raw & (0xFFFF << 64)) >> 64),
+            # mask: 0x00000000000000000000000000000000000FFFFFFFFF00000000000000000000
+            borrow_cap=Decimal((raw & (0xFFFFFFFFF << 80)) >> 80),
+            # mask: 0x00000000000000000000000000FFFFFFFFF00000000000000000000000000000
+            supply_cap=Decimal((raw & (0xFFFFFFFFF << 116)) >> 116),
+            # mask: 0x0000000000000000000000FFFF00000000000000000000000000000000000000
+            liquidation_protocol_fee=Decimal((raw & (0xFFFF << 152)) >> 152),
+            # mask: 0x0FFFFFFFFFF00000000000000000000000000000000000000000000000000000
+            debt_ceiling=Decimal((raw & (0x0FFFFFFFFFF << 212)) >> 212),
+        )
 
 
 def get_all_markets(chain_id: int) -> Iterable["Market"]:
@@ -182,32 +245,29 @@ class Market(aave_types.BaseMarket):
         reserve_data = self.get_reserve_data(asset)
         raise NotImplementedError  # TODO: derive from `reserve_data`
 
-    def get_reserve_config(self, asset: aave_types.TokenType):
-        return self.data_provider.getReserveConfigurationData(asset)
+    def get_reserve_config(self, asset: aave_types.TokenType) -> ReserveConfiguration:
+        reserve_data = self.get_reserve_data(asset)
+        return ReserveConfiguration.parse_raw(reserve_data.configuration.data)
 
     def utilization_rate(self, asset: aave_types.TokenType) -> Decimal:
         reserve_config = self.get_reserve_config(asset)
         raise NotImplementedError  # TODO: derive from `reserve_config`
 
     def max_ltv(self, asset: aave_types.TokenType) -> Decimal:
-        reserve_config = self.get_reserve_config(asset)
-        raise NotImplementedError  # TODO: derive from `reserve_config`
+        return self.get_reserve_config(asset).ltv
 
     def liquidation_threshold(self, asset: aave_types.TokenType) -> Decimal:
-        reserve_config = self.get_reserve_config(asset)
-        raise NotImplementedError  # TODO: derive from `reserve_config`
+        return self.get_reserve_config(asset).liquidation_threshold
 
     def liquidation_penalty(self, asset: aave_types.TokenType) -> Decimal:
-        reserve_config = self.get_reserve_config(asset)
-        raise NotImplementedError  # TODO: derive from `reserve_config`
+        return self.get_reserve_config(asset).liquidation_bonus
 
     def reserve_factor(self, asset: aave_types.TokenType) -> Decimal:
-        reserve_config = self.get_reserve_config(asset)
-        raise NotImplementedError  # TODO: derive from `reserve_config`
+        return self.get_reserve_config(asset).reserve_factor
 
     def is_allowed_collateral(self, asset: aave_types.TokenType) -> bool:
         reserve_config = self.get_reserve_config(asset)
-        raise NotImplementedError  # TODO: derive from `reserve_config`
+        return reserve_config.active
 
     def is_borrowable(self, asset: aave_types.TokenType) -> bool:
         """Is given asset borrowable"""
@@ -218,11 +278,97 @@ class Market(aave_types.BaseMarket):
         )
 
     def get_asset_price(self, asset: aave_types.TokenType) -> Decimal:
-        reserve_config = self.get_reserve_config(asset)
-        raise NotImplementedError  # TODO: derive from `reserve_config`
+        return Decimal(self.oracle.getAssetPrice(asset)) / self.BASE_CURRENCY_UNIT
+
+    def get_asset_info(self, asset: aave_types.TokenType) -> "AssetInfo":
+        if not isinstance(asset, TokenInstance):
+            asset = Token.at(self.conversion_manager.convert(asset, AddressType))
+
+        return AssetInfo(market=self, asset=asset)
 
     def get_position(self, account: aave_types.UserType) -> "Position":
         return Position(market=self, account=self.conversion_manager.convert(account, AddressType))
+
+
+class AssetInfo:
+    def __init__(self, market: Market, asset: TokenInstance):
+        self.market = market
+        self.asset = asset
+
+    @property
+    def price(self) -> Decimal:
+        return (
+            Decimal(self.market.oracle.getAssetPrice(self.asset)) / self.market.BASE_CURRENCY_UNIT
+        )
+
+    @property
+    def reserve_data(self):
+        """Raw, unprocessed reserve data for pool"""
+        return self.market.pool.getReserveData(self.asset)
+
+    @property
+    def a_token(self) -> "Token | None":
+        if (address := self.reserve_data.aTokenAddress) is ZERO_ADDRESS:
+            return None
+
+        return Token.at(address)
+
+    @property
+    def stable_debt_token(self) -> "Token | None":
+        if (address := self.reserve_data.stableDebtTokenAddress) is ZERO_ADDRESS:
+            return None
+
+        return Token.at(address)
+
+    @property
+    def stable_borrow_rate(self) -> Decimal:
+        """Get current stable borrow rate for asset (Ratio, not APR)"""
+        return Decimal(self.reserve_data.currentStableBorrowRate) / 10**27
+
+    @property
+    def variable_debt_token(self) -> "Token | None":
+        if (address := self.reserve_data.variableDebtTokenAddress) is ZERO_ADDRESS:
+            return None
+
+        return Token.at(address)
+
+    @property
+    def variable_borrow_rate(self) -> Decimal:
+        """Get current variable borrow rate for asset (Ratio, not APR)"""
+        return Decimal(self.reserve_data.currentVariableBorrowRate) / 10**27
+
+    @property
+    def reserve_config(self) -> ReserveConfiguration:
+        return ReserveConfiguration.parse_raw(self.reserve_data.configuration.data)
+
+    @property
+    def max_ltv(self) -> Decimal:
+        return self.reserve_config.ltv
+
+    @property
+    def liquidation_threshold(self) -> Decimal:
+        return self.reserve_config.liquidation_threshold
+
+    @property
+    def liquidation_penalty(self) -> Decimal:
+        return self.reserve_config.liquidation_bonus
+
+    @property
+    def reserve_factor(self) -> Decimal:
+        return self.reserve_config.reserve_factor
+
+    @property
+    def is_allowed_collateral(self) -> bool:
+        return self.reserve_config.active
+
+    @property
+    def is_borrowable(self) -> bool:
+        """Is given asset borrowable"""
+
+        reserve_data = self.reserve_data
+        return (
+            reserve_data.currentStableBorrowRate > 0 or reserve_data.currentVariableBorrowRate > 0
+        )
 
 
 class Position(aave_types.BasePosition):
@@ -367,7 +513,7 @@ class Position(aave_types.BasePosition):
 
     def available(self, asset: aave_types.TokenType) -> Decimal:
         return min(
-            self.market.get_reserve_data(asset),
+            self.market.get_reserve_config(asset).borrow_cap,
         )
 
     def borrow(
