@@ -104,6 +104,13 @@ class Market(aave_types.BaseMarket):
         return self.chain_manager.contracts.instance_at(self.ADDRESSES_PROVIDER.getPriceOracle())
 
     @cached_property
+    def data_provider(self) -> "ContractInstance":
+        # TODO: Add SDK contract type loading?
+        return self.chain_manager.contracts.instance_at(
+            self.ADDRESSES_PROVIDER.getPoolDataProvider()
+        )
+
+    @cached_property
     def BASE_CURRENCY_UNIT(self) -> int:
         return 10**8
         # NOTE: No idea if this changes, but is immutable 10 ** 8
