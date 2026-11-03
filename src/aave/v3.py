@@ -406,7 +406,10 @@ class Position(aave_types.BasePosition):
     def health_factor(self) -> Decimal:
         """Current health factor of this position (liquidated below 1.0)"""
         # return self.liquidation_ltv / self.ltv
-        return Decimal(self.user_data.healthFactor) / self.market.BASE_CURRENCY_UNIT
+        # NOTE: Health Factor has 18 decimal units
+        #       healthFactor = (avgLiquidationThreshold * WAD / totalDebtInBaseCurrency) / 100_00
+        #       (10 * 18 / 8) / 2 = 18
+        return Decimal(self.user_data.healthFactor) / 10**18
 
     @property
     def liquidation_ltv(self) -> Decimal:
