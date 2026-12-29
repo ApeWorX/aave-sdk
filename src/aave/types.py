@@ -183,7 +183,7 @@ class BasePosition(ABC, ManagerAccessMixin):
         """Repay amount of borrowed assets (amount=None means "repay all")"""
 
     @abstractmethod
-    def liquidation_price(self, collateral_asset: TokenType, debt_asset: TokenType) -> Decimal:
+    def liquidation_price(self, collateral_asset: TokenType) -> Decimal:
         """Calculate liquidation price for a collateral/debt pair"""
 
     @abstractmethod
