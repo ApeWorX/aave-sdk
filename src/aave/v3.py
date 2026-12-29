@@ -51,7 +51,7 @@ class ReserveConfiguration(BaseModel):
     liquidation_bonus: Decimal
 
     @classmethod
-    def parse_raw(cls, raw: int) -> "ReserveConfiguration":
+    def parse_raw_returndata(cls, raw: int) -> "ReserveConfiguration":
         return ReserveConfiguration(
             # mask: 0x000000000000000000000000000000000000000000000000000000000000FFFF
             ltv=Decimal(raw & 0xFFFF) / 10000,
@@ -247,7 +247,7 @@ class Market(aave_types.BaseMarket):
 
     def get_reserve_config(self, asset: aave_types.TokenType) -> ReserveConfiguration:
         reserve_data = self.get_reserve_data(asset)
-        return ReserveConfiguration.parse_raw(reserve_data.configuration.data)
+        return ReserveConfiguration.parse_raw_returndata(reserve_data.configuration.data)
 
     def utilization_rate(self, asset: aave_types.TokenType) -> Decimal:
         reserve_config = self.get_reserve_config(asset)
